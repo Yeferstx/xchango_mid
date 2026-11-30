@@ -25,7 +25,7 @@ type CrudService struct {
 
 func NewCrudService() *CrudService {
 	return &CrudService{
-		URL:     beego.AppConfig.DefaultString("url_crud", "http://localhost:3000"),
+		URL: beego.AppConfig.DefaultString("url_crud", "http://localhost:3000"),
 		// en Render el CRUD se duerme y tarda hasta un minuto en despertar
 		Cliente: &http.Client{Timeout: 60 * time.Second},
 	}
@@ -62,15 +62,38 @@ func (s *CrudService) pedir(metodo string, ruta string, dato interface{}, destin
 		}
 	}
 
-	peticion, err := http.NewRequest(metodo, s.URL+"/"+ruta, &cuerpo)
-	if err != nil {
-		return fmt.Errorf("error creando la peticion: %w", err)
-	}
-	peticion.Header.Set("Content-Type", "application/json")
+	// en Render el CRUD se duerme y mientras despierta responde 502 o 503
+	// por eso se vuelve a intentar cada 5 segundos, maximo 12 veces (un minuto)
+	var respuesta *http.Response
+	for intento := 1; intento <= 12; intento++ {
+		peticion, err := http.NewRequest(metodo, s.URL+"/"+ruta, bytes.NewReader(cuerpo.Bytes()))
+		if err != nil {
+			return fmt.Errorf("error creando la peticion: %w", err)
+		}
+		peticion.Header.Set("Content-Type", "application/json")
 
-	respuesta, err := s.Cliente.Do(peticion)
-	if err != nil {
-		return fmt.Errorf("no se pudo conectar con el CRUD: %w", err)
+		respuesta, err = s.Cliente.Do(peticion)
+
+		despertando := false
+		if err != nil {
+			despertando = true
+		} else if respuesta.StatusCode == 502 || respuesta.StatusCode == 503 || respuesta.StatusCode == 504 {
+			despertando = true
+			respuesta.Body.Close()
+		}
+
+		if !despertando {
+			break
+		}
+
+		if intento == 12 {
+			if err != nil {
+				return fmt.Errorf("no se pudo conectar con el CRUD: %w", err)
+			}
+			return fmt.Errorf("el CRUD respondio con codigo %d", respuesta.StatusCode)
+		}
+
+		time.Sleep(5 * time.Second)
 	}
 	defer respuesta.Body.Close()
 
@@ -94,7 +117,7 @@ func (s *CrudService) pedir(metodo string, ruta string, dato interface{}, destin
 		return nil
 	}
 
-	err = json.NewDecoder(respuesta.Body).Decode(destino)
+	err := json.NewDecoder(respuesta.Body).Decode(destino)
 	if err != nil {
 		return fmt.Errorf("error leyendo la respuesta del CRUD: %w", err)
 	}
