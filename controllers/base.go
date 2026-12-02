@@ -116,7 +116,17 @@ func exigirAdmin(c *beego.Controller, soloAdmin bool) (*services.Claims, bool) {
 		return nil, false
 	}
 
-	if soloAdmin && claims.Rol != "admin" {
+	// el token dura 24 horas, asi que no basta con que la firma sea valida.
+	// En cada peticion se revisa en la base que el admin siga existiendo,
+	// que este activo y que tenga el mismo rol que dice el token
+	var admin models.AdminUsuario
+	err := services.NewCrudService().Obtener("admins", claims.ID, &admin)
+	if err != nil || admin.Estado != "activo" || admin.Rol != claims.Rol {
+		responderError(c, 401, "Tu sesión de administrador ya no es válida. Inicia sesión de nuevo.")
+		return nil, false
+	}
+
+	if soloAdmin && admin.Rol != "admin" {
 		responderError(c, 403, "Solo un administrador puede hacer esto.")
 		return nil, false
 	}

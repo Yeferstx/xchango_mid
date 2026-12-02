@@ -12,7 +12,6 @@ import (
 	"time"
 
 	beego "github.com/beego/beego/v2/server/web"
-	"golang.org/x/crypto/bcrypt"
 
 	"xchango_mid/models"
 	"xchango_mid/services"
@@ -509,12 +508,14 @@ func (c *AuthController) ActualizarPerfil() {
 	if strings.TrimSpace(cambios.Barrio) != "" {
 		usuario.Barrio = strings.TrimSpace(cambios.Barrio)
 	}
-	if strings.TrimSpace(cambios.Descripcion) != "" {
-		if contarLetras(strings.TrimSpace(cambios.Descripcion)) > 300 {
+	// la descripcion si se puede dejar vacia (si la borra se guarda vacia)
+	if cambios.Descripcion != nil {
+		descripcion := strings.TrimSpace(*cambios.Descripcion)
+		if contarLetras(descripcion) > 300 {
 			responderError(&c.Controller, 400, "La descripción no puede pasar de 300 caracteres.")
 			return
 		}
-		usuario.Descripcion = strings.TrimSpace(cambios.Descripcion)
+		usuario.Descripcion = descripcion
 	}
 	if cambios.Avatar != "" {
 		if !strings.HasPrefix(cambios.Avatar, "data:image/") {
@@ -559,28 +560,33 @@ func (c *AuthController) ListarUsuarios() {
 		return
 	}
 
-	// esto lo ve cualquiera, asi que se esconden los datos privados
-	claims, haySesion := leerToken(&c.Controller)
-
-	for i := range usuarios {
-		esMio := haySesion && claims.Rol == "usuario" && claims.ID == usuarios[i].Id
-
-		if !esMio {
-			usuarios[i].Email = ""
-		}
-		if !haySesion {
-			usuarios[i].Telefono = ""
-		}
+	// esta ruta la puede ver cualquiera (aun sin sesion),
+	// por eso se copia solo la parte publica de cada usuario.
+	// Los datos propios se piden en /auth/perfil y el telefono en /contacto
+	publicos := []models.UsuarioPublico{}
+	for _, u := range usuarios {
+		publicos = append(publicos, models.UsuarioPublico{
+			Id:                  u.Id,
+			Nombre:              u.Nombre,
+			Apellido:            u.Apellido,
+			Avatar:              u.Avatar,
+			Ubicacion:           u.Ubicacion,
+			Descripcion:         u.Descripcion,
+			Estado:              u.Estado,
+			Verificacion:        u.Verificacion,
+			FechaRegistro:       u.FechaRegistro,
+			NivelActividad:      u.NivelActividad,
+			Calificacion:        u.Calificacion,
+			TotalCalificaciones: u.TotalCalificaciones,
+			Publicaciones:       u.Publicaciones,
+			Intercambios:        u.Intercambios,
+		})
 	}
 
-	responder(&c.Controller, 200, usuarios)
+	responder(&c.Controller, 200, publicos)
 }
 
 // cuentas de prueba del panel, las mismas de data/admins.json del cliente
-var adminsFijos = []models.AdminUsuario{
-	{Nombre: "Miguel Admin", Email: "admin@xchango.com", Password: "admin123", Rol: "admin", Estado: "activo", Avatar: "https://i.pravatar.cc/80?img=68"},
-	{Nombre: "Ana Moderadora", Email: "moderador@xchango.com", Password: "mod123", Rol: "moderador", Estado: "activo", Avatar: "https://i.pravatar.cc/80?img=45"},
-}
 
 // POST /api/v1/auth/admin/login
 func (c *AuthController) LoginAdmin() {
@@ -591,63 +597,29 @@ func (c *AuthController) LoginAdmin() {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(datos.Email))
+	if email == "" || datos.Password == "" {
+		responderError(&c.Controller, 400, "Escribe tu correo y tu contraseña.")
+		return
+	}
 
 	crud := services.NewCrudService()
 
-	var admins []models.AdminUsuario
-	err := crud.Listar("admins", &admins)
+	// la contraseña se compara dentro de PostgreSQL
+	// (el MID nunca recibe el hash) y SOLO se aceptan admins que existan en la base.
+	// Antes, si el correo era de una cuenta de prueba y no existia, se volvia a crear.
+	var admin models.AdminUsuario
+	err := crud.Crear("acceso-admin", map[string]string{"email": email, "clave": datos.Password}, &admin)
+	if err == services.ErrNoEncontrado {
+		responderError(&c.Controller, 401, "Correo o contraseña incorrectos.")
+		return
+	}
 	if err != nil {
 		errorCrud(&c.Controller, err)
 		return
 	}
 
-	var admin *models.AdminUsuario
-	for i := range admins {
-		if strings.ToLower(admins[i].Email) == email {
-			admin = &admins[i]
-		}
-	}
-
-	// si es una de las cuentas de prueba y no esta en la base, se crea
-	if admin == nil {
-		for _, fija := range adminsFijos {
-			if fija.Email == email && fija.Password == datos.Password {
-				var creado models.AdminUsuario
-				err = crud.Crear("admins", fija, &creado)
-				if err != nil {
-					errorCrud(&c.Controller, err)
-					return
-				}
-				admin = &creado
-				admin.Password = fija.Password
-			}
-		}
-	}
-
-	if admin == nil {
-		responderError(&c.Controller, 401, "Correo o contraseña incorrectos.")
-		return
-	}
-
-	passwordBien := false
-	if strings.HasPrefix(admin.Password, "$2") {
-		// ya esta cifrada
-		passwordBien = bcrypt.CompareHashAndPassword([]byte(admin.Password), []byte(datos.Password)) == nil
-	} else if admin.Password != "" && admin.Password == datos.Password {
-		// estaba en texto plano en el CRUD, la guardamos cifrada
-		passwordBien = true
-		hash, err := bcrypt.GenerateFromPassword([]byte(datos.Password), bcrypt.DefaultCost)
-		if err == nil {
-			admin.Password = string(hash)
-		}
-	}
-
-	if !passwordBien {
-		responderError(&c.Controller, 401, "Correo o contraseña incorrectos.")
-		return
-	}
-
-	if admin.Estado == "inactivo" {
+	// solo entra si la cuenta esta activa
+	if admin.Estado != "activo" {
 		responderError(&c.Controller, 403, "Esta cuenta está inactiva.")
 		return
 	}
@@ -664,9 +636,6 @@ func (c *AuthController) LoginAdmin() {
 		responderError(&c.Controller, 500, "No se pudo crear el token.")
 		return
 	}
-
-	// la contraseña nunca sale del MID
-	admin.Password = ""
 
 	responder(&c.Controller, 200, map[string]interface{}{
 		"token": token,

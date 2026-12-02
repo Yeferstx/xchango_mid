@@ -14,6 +14,8 @@ func init() {
 	beego.Router("/api/v1/publicaciones/mias", &controllers.PublicacionesController{}, "get:Mias")
 	beego.Router("/api/v1/publicaciones/:id", &controllers.PublicacionesController{}, "put:Actualizar;delete:Eliminar")
 	beego.Router("/api/v1/publicaciones/:id/estado", &controllers.PublicacionesController{}, "patch:CambiarEstado")
+	// telefono del dueño, solo con sesion
+	beego.Router("/api/v1/publicaciones/:id/contacto", &controllers.PublicacionesController{}, "get:Contacto")
 	beego.Router("/api/v1/favoritos", &controllers.PublicacionesController{}, "get:Favoritos")
 	beego.Router("/api/v1/favoritos/:id", &controllers.PublicacionesController{}, "post:AlternarFavorito")
 

@@ -3,6 +3,7 @@ package controllers
 import (
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	beego "github.com/beego/beego/v2/server/web"
 
@@ -100,13 +101,29 @@ func (c *PublicacionesController) Crear() {
 		return
 	}
 
+	// toda publicacion nueva debe tener por lo menos una foto
+	if len(datos.Imagenes) == 0 {
+		responderError(&c.Controller, 400, "Sube por lo menos una foto de lo que vas a intercambiar.")
+		return
+	}
+
 	if !usuarioPuedeActuar(&c.Controller, sesion.ID) {
+		return
+	}
+
+	// si en el formulario la dejo pausada se guarda pausada (antes siempre quedaba activa)
+	estado := "activa"
+	if datos.Estado == "pausada" {
+		estado = "pausada"
+	}
+
+	if estado == "activa" && !puedeTenerOtraActiva(&c.Controller, sesion.ID) {
 		return
 	}
 
 	nueva := models.Publicacion{
 		UsuarioId:         sesion.ID,
-		Estado:            "activa",
+		Estado:            estado,
 		Vistas:            0,
 		FechaCreacion:     hoy(),
 		FechaModificacion: hoy(),
@@ -243,6 +260,9 @@ func (c *PublicacionesController) CambiarEstado() {
 	if publicacion.Estado == "activa" {
 		publicacion.Estado = "pausada"
 	} else if publicacion.Estado == "pausada" {
+		if !puedeTenerOtraActiva(&c.Controller, sesion.ID) {
+			return
+		}
 		publicacion.Estado = "activa"
 	} else {
 		responderError(&c.Controller, 400, "Solo se pueden pausar o reactivar publicaciones activas o pausadas.")
@@ -341,6 +361,14 @@ func validarPublicacion(d models.DatosPublicacion) string {
 	if strings.TrimSpace(d.Descripcion) == "" {
 		return "La descripcion es obligatoria."
 	}
+	// largos minimos y maximos (igual que en el formulario del cliente)
+	largoTitulo := utf8.RuneCountInString(strings.TrimSpace(d.Titulo))
+	if largoTitulo < 5 || largoTitulo > 60 {
+		return "El nombre del intercambio debe tener entre 5 y 60 caracteres."
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(d.Descripcion)) < 15 {
+		return "La descripción debe tener al menos 15 caracteres."
+	}
 	if strings.TrimSpace(d.CategoriaId) == "" {
 		return "Elige una categoria."
 	}
@@ -418,4 +446,86 @@ func tieneTruequeAceptado(publicacionId string) bool {
 		}
 	}
 	return false
+}
+
+// sin verificar la cuenta solo se pueden tener 3 publicaciones activas
+// (asi se frena a quien crea muchas publicaciones falsas)
+const maximoSinVerificar = 3
+
+func puedeTenerOtraActiva(c *beego.Controller, usuarioId string) bool {
+	crud := services.NewCrudService()
+
+	var usuario models.Usuario
+	err := crud.Obtener("usuarios", usuarioId, &usuario)
+	if err != nil {
+		errorCrud(c, err)
+		return false
+	}
+
+	// verificado: sin limite
+	if usuario.Verificacion == "verificado" {
+		return true
+	}
+
+	var publicaciones []models.Publicacion
+	err = crud.Listar("publicaciones", &publicaciones)
+	if err != nil {
+		errorCrud(c, err)
+		return false
+	}
+
+	activas := 0
+	for _, p := range publicaciones {
+		if p.UsuarioId == usuarioId && p.Estado == "activa" {
+			activas++
+		}
+	}
+
+	if activas >= maximoSinVerificar {
+		responderError(c, 403, "Sin verificar tu cuenta puedes tener máximo 3 publicaciones activas. Verifica tu cuenta desde tu perfil o pausa una de las que tienes.")
+		return false
+	}
+	return true
+}
+
+// GET /api/v1/publicaciones/:id/contacto
+// el telefono del dueño ya no viaja en la lista de usuarios.
+// Se entrega solo a un usuario con sesion, de una publicacion activa que no sea suya
+func (c *PublicacionesController) Contacto() {
+	sesion, valido := exigirUsuario(&c.Controller)
+	if !valido {
+		return
+	}
+
+	if !usuarioPuedeActuar(&c.Controller, sesion.ID) {
+		return
+	}
+
+	crud := services.NewCrudService()
+
+	var publicacion models.Publicacion
+	err := crud.Obtener("publicaciones", c.Ctx.Input.Param(":id"), &publicacion)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	if publicacion.UsuarioId == sesion.ID {
+		responderError(&c.Controller, 400, "Esta publicación es tuya.")
+		return
+	}
+
+	if publicacion.Estado != "activa" {
+		responderError(&c.Controller, 400, "Esta publicación no está disponible.")
+		return
+	}
+
+	var dueno models.Usuario
+	err = crud.Obtener("usuarios", publicacion.UsuarioId, &dueno)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	responder(&c.Controller, 200, models.Contacto{Nombre: dueno.Nombre + " " + dueno.Apellido, Telefono: dueno.Telefono})
 }

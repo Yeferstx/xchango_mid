@@ -71,6 +71,8 @@ func (s *CrudService) pedir(metodo string, ruta string, dato interface{}, destin
 			return fmt.Errorf("error creando la peticion: %w", err)
 		}
 		peticion.Header.Set("Content-Type", "application/json")
+		// sin esta clave el CRUD responde 401
+		peticion.Header.Set("X-Clave-Servicio", beego.AppConfig.DefaultString("clave_servicio", ""))
 
 		respuesta, err = s.Cliente.Do(peticion)
 

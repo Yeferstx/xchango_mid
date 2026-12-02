@@ -97,11 +97,21 @@ func (c *DocumentosController) Subir() {
 	}
 
 	// solo se puede tener un documento en revision a la vez
+	// y si ya le rechazaron 3 tiene que hablar con soporte
+	rechazados := 0
 	for _, d := range documentos {
 		if d.UsuarioId == sesion.ID && d.Estado == "pendiente" {
 			responderError(&c.Controller, 409, "Ya tienes un documento en revisión.")
 			return
 		}
+		if d.UsuarioId == sesion.ID && d.Estado == "rechazado" {
+			rechazados++
+		}
+	}
+
+	if rechazados >= 3 {
+		responderError(&c.Controller, 403, "Ya te rechazaron el documento 3 veces. Escríbenos desde Contacto en el Centro de ayuda para revisarlo.")
+		return
 	}
 
 	nuevo := models.Documento{

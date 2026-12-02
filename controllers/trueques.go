@@ -172,9 +172,30 @@ func (c *TruequesController) Aceptar() {
 		return
 	}
 
+	// una publicacion es UN solo producto o servicio,
+	// asi que solo puede tener una propuesta aceptada a la vez
+	var todos []models.Trueque
+	err = crud.Listar("trueques", &todos)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+	for _, otro := range todos {
+		if otro.PublicacionId == trueque.PublicacionId && otro.Estado == "aceptado" && otro.Id != trueque.Id {
+			responderError(&c.Controller, 409, mensajeYaAceptada)
+			return
+		}
+	}
+
 	trueque.Estado = "aceptado"
 
+	// si dos aceptaciones llegan al mismo tiempo, las dos pasan la revision de arriba,
+	// pero PostgreSQL tiene un indice unico (ux_trueque_aceptado) y rechaza la segunda con 409
 	err = crud.Actualizar("trueques", trueque.Id, trueque, nil)
+	if err == services.ErrYaExiste {
+		responderError(&c.Controller, 409, mensajeYaAceptada)
+		return
+	}
 	if err != nil {
 		errorCrud(&c.Controller, err)
 		return
@@ -290,7 +311,7 @@ func (c *TruequesController) Confirmar() {
 
 		var publicacion models.Publicacion
 		err := crud.Obtener("publicaciones", trueque.PublicacionId, &publicacion)
-		if err == nil && publicacion.Tipo != "bien_digital" {
+		if err == nil {
 			publicacion.Estado = "finalizada"
 			err = crud.Actualizar("publicaciones", publicacion.Id, publicacion, nil)
 			if err != nil {
@@ -517,4 +538,96 @@ func cancelarTruequesAbiertos(publicacionId string, exceptoId string, mensaje st
 	}
 
 	return nil
+}
+
+// GET /api/v1/trueques/:id/contacto
+// solo las dos personas del trueque, y solo si ya fue aceptado o completado
+func (c *TruequesController) Contacto() {
+	sesion, valido := exigirUsuario(&c.Controller)
+	if !valido {
+		return
+	}
+
+	trueque, valido := buscarTrueque(&c.Controller, c.Ctx.Input.Param(":id"))
+	if !valido {
+		return
+	}
+
+	// el telefono que se entrega es el de la otra persona
+	otro := ""
+	if trueque.SolicitanteId == sesion.ID {
+		otro = trueque.PropietarioId
+	} else if trueque.PropietarioId == sesion.ID {
+		otro = trueque.SolicitanteId
+	} else {
+		responderError(&c.Controller, 403, "Este trueque no es tuyo.")
+		return
+	}
+
+	if trueque.Estado != "aceptado" && trueque.Estado != "completado" {
+		responderError(&c.Controller, 400, "El contacto se comparte cuando el trueque es aceptado.")
+		return
+	}
+
+	var persona models.Usuario
+	err := services.NewCrudService().Obtener("usuarios", otro, &persona)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	responder(&c.Controller, 200, models.Contacto{Nombre: persona.Nombre + " " + persona.Apellido, Telefono: persona.Telefono})
+}
+
+const mensajeYaAceptada = "Ya aceptaste otra propuesta por esta publicación. Termina o cancela ese trueque primero."
+
+// PATCH /api/v1/trueques/:id/cancelar
+// como ahora solo se puede aceptar una propuesta, si ese trueque no se da
+// cualquiera de las dos personas lo puede cancelar, y la publicacion queda libre
+// para aceptar otra propuesta (usa el estado "cancelado" que ya existia)
+func (c *TruequesController) Cancelar() {
+	sesion, valido := exigirUsuario(&c.Controller)
+	if !valido {
+		return
+	}
+
+	trueque, valido := buscarTrueque(&c.Controller, c.Ctx.Input.Param(":id"))
+	if !valido {
+		return
+	}
+
+	otro := ""
+	if trueque.SolicitanteId == sesion.ID {
+		otro = trueque.PropietarioId
+	} else if trueque.PropietarioId == sesion.ID {
+		otro = trueque.SolicitanteId
+	} else {
+		responderError(&c.Controller, 403, "Este trueque no es tuyo.")
+		return
+	}
+
+	if trueque.Estado != "aceptado" {
+		responderError(&c.Controller, 400, "Solo se pueden cancelar los trueques aceptados.")
+		return
+	}
+
+	fecha := hoy()
+	trueque.Estado = "cancelado"
+	trueque.FechaCierre = &fecha
+	trueque.ConfirmadoSolicitante = false
+	trueque.ConfirmadoPropietario = false
+
+	err := services.NewCrudService().Actualizar("trueques", trueque.Id, trueque, nil)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	err = crearNotificacion(otro, "rechazada", "Un trueque se canceló", "El trueque por \""+trueque.Busca+"\" se canceló.", trueque.Id)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	responder(&c.Controller, 200, trueque)
 }

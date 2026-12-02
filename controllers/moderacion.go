@@ -357,7 +357,7 @@ func (c *ModeracionController) RevisarDocumento() {
 	mensaje := "Tu cuenta ya está verificada."
 	if revision.Estado == "rechazado" {
 		titulo = "Tu documento fue rechazado"
-		mensaje = "Puedes subir el documento otra vez."
+		mensaje = "Motivo: las fotos no se ven claras o los datos no coinciden. Puedes subir el documento otra vez."
 		if strings.TrimSpace(revision.Observacion) != "" {
 			mensaje = "Motivo: " + strings.TrimSpace(revision.Observacion)
 		}
