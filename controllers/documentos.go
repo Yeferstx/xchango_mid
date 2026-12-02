@@ -109,6 +109,30 @@ func (c *DocumentosController) Subir() {
 		}
 	}
 
+	// el mismo numero de documento no puede estar en otra cuenta.
+	// si esa otra cuenta esta suspendida es alguien bloqueado intentando volver
+	var usuarios []models.Usuario
+	err = crud.Listar("usuarios", &usuarios)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+	for _, d := range documentos {
+		if d.Numero != numero || d.UsuarioId == sesion.ID {
+			continue
+		}
+		for _, u := range usuarios {
+			if u.Id == d.UsuarioId && u.Estado == "suspendido" {
+				responderError(&c.Controller, 403, "Este documento pertenece a una cuenta bloqueada.")
+				return
+			}
+		}
+		if d.Estado == "aprobado" || d.Estado == "pendiente" {
+			responderError(&c.Controller, 409, "Este documento ya está registrado en otra cuenta.")
+			return
+		}
+	}
+
 	if rechazados >= 3 {
 		responderError(&c.Controller, 403, "Ya te rechazaron el documento 3 veces. Escríbenos desde Contacto en el Centro de ayuda para revisarlo.")
 		return
@@ -131,6 +155,9 @@ func (c *DocumentosController) Subir() {
 		errorCrud(&c.Controller, err)
 		return
 	}
+
+	// aviso en el panel de administracion
+	crearAlerta("usuario", "Documento por revisar", usuario.Nombre+" "+usuario.Apellido+" subió su documento para verificar la cuenta.", "media")
 
 	// la foto no se devuelve para no responder algo tan pesado
 	creado.Archivo = ""

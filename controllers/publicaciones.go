@@ -49,11 +49,32 @@ func (c *PublicacionesController) Listar() {
 		return
 	}
 
+	var usuarios []models.Usuario
+	err = services.NewCrudService().Listar("usuarios", &usuarios)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	// ids de los usuarios suspendidos
+	suspendidos := map[string]bool{}
+	for _, u := range usuarios {
+		if u.Estado == "suspendido" {
+			suspendidos[u.Id] = true
+		}
+	}
+
 	visibles := []models.Publicacion{}
 	for _, p := range todas {
-		if p.Estado != "eliminada" {
-			visibles = append(visibles, p)
+		if p.Estado == "eliminada" {
+			continue
 		}
+		// si el dueño esta suspendido se manda como pausada:
+		// asi no sale en el inicio, pero los trueques viejos siguen mostrando su titulo
+		if suspendidos[p.UsuarioId] && p.Estado == "activa" {
+			p.Estado = "pausada"
+		}
+		visibles = append(visibles, p)
 	}
 	responder(&c.Controller, 200, visibles)
 }
@@ -111,14 +132,14 @@ func (c *PublicacionesController) Crear() {
 		return
 	}
 
+	if !usuarioVerificado(&c.Controller, sesion.ID) {
+		return
+	}
+
 	// si en el formulario la dejo pausada se guarda pausada (antes siempre quedaba activa)
 	estado := "activa"
 	if datos.Estado == "pausada" {
 		estado = "pausada"
-	}
-
-	if estado == "activa" && !puedeTenerOtraActiva(&c.Controller, sesion.ID) {
-		return
 	}
 
 	nueva := models.Publicacion{
@@ -260,7 +281,7 @@ func (c *PublicacionesController) CambiarEstado() {
 	if publicacion.Estado == "activa" {
 		publicacion.Estado = "pausada"
 	} else if publicacion.Estado == "pausada" {
-		if !puedeTenerOtraActiva(&c.Controller, sesion.ID) {
+		if !usuarioVerificado(&c.Controller, sesion.ID) {
 			return
 		}
 		publicacion.Estado = "activa"
@@ -448,45 +469,6 @@ func tieneTruequeAceptado(publicacionId string) bool {
 	return false
 }
 
-// sin verificar la cuenta solo se pueden tener 3 publicaciones activas
-// (asi se frena a quien crea muchas publicaciones falsas)
-const maximoSinVerificar = 3
-
-func puedeTenerOtraActiva(c *beego.Controller, usuarioId string) bool {
-	crud := services.NewCrudService()
-
-	var usuario models.Usuario
-	err := crud.Obtener("usuarios", usuarioId, &usuario)
-	if err != nil {
-		errorCrud(c, err)
-		return false
-	}
-
-	// verificado: sin limite
-	if usuario.Verificacion == "verificado" {
-		return true
-	}
-
-	var publicaciones []models.Publicacion
-	err = crud.Listar("publicaciones", &publicaciones)
-	if err != nil {
-		errorCrud(c, err)
-		return false
-	}
-
-	activas := 0
-	for _, p := range publicaciones {
-		if p.UsuarioId == usuarioId && p.Estado == "activa" {
-			activas++
-		}
-	}
-
-	if activas >= maximoSinVerificar {
-		responderError(c, 403, "Sin verificar tu cuenta puedes tener máximo 3 publicaciones activas. Verifica tu cuenta desde tu perfil o pausa una de las que tienes.")
-		return false
-	}
-	return true
-}
 
 // GET /api/v1/publicaciones/:id/contacto
 // el telefono del dueño ya no viaja en la lista de usuarios.
@@ -498,6 +480,10 @@ func (c *PublicacionesController) Contacto() {
 	}
 
 	if !usuarioPuedeActuar(&c.Controller, sesion.ID) {
+		return
+	}
+
+	if !usuarioVerificado(&c.Controller, sesion.ID) {
 		return
 	}
 

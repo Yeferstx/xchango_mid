@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -246,4 +247,43 @@ func contarLetras(texto string) int {
 		total++
 	}
 	return total
+}
+
+// solo las cuentas verificadas pueden publicar, proponer trueques o pedir contactos.
+// asi el moderador ya reviso el documento: que sea mayor de edad
+// y que no sea alguien bloqueado que se hizo otra cuenta
+func usuarioVerificado(c *beego.Controller, id string) bool {
+	var usuario models.Usuario
+
+	err := services.NewCrudService().Obtener("usuarios", id, &usuario)
+	if err != nil {
+		errorCrud(c, err)
+		return false
+	}
+
+	if usuario.Verificacion != "verificado" {
+		responderError(c, 403, "Primero verifica tu cuenta desde tu perfil. Así podrás publicar y proponer trueques.")
+		return false
+	}
+
+	return true
+}
+
+// crea una alerta para el panel de administracion
+// (asi los admins se enteran de lo que pasa en el inicio sin buscarlo)
+func crearAlerta(tipo string, titulo string, mensaje string, prioridad string) {
+	nueva := models.Alerta{
+		Tipo:      tipo,
+		Titulo:    titulo,
+		Mensaje:   mensaje,
+		Fecha:     ahora(),
+		Leida:     false,
+		Prioridad: prioridad,
+	}
+
+	// si falla no se detiene lo que hizo el usuario, solo se avisa en la consola
+	err := services.NewCrudService().Crear("alertas", nueva, nil)
+	if err != nil {
+		fmt.Println("No se pudo crear la alerta:", err)
+	}
 }

@@ -23,6 +23,11 @@ func (c *ReportesController) Crear() {
 
 	var solicitud models.SolicitudReporte
 
+	// solo las cuentas verificadas pueden reportar
+	if !usuarioVerificado(&c.Controller, sesion.ID) {
+		return
+	}
+
 	if !leerCuerpo(&c.Controller, &solicitud) {
 		return
 	}
@@ -102,6 +107,9 @@ func (c *ReportesController) Crear() {
 		errorCrud(&c.Controller, err)
 		return
 	}
+
+	// aviso en el panel de administracion
+	crearAlerta("moderacion", "Nueva publicación reportada", "\""+publicacion.Titulo+"\" fue reportada por: "+motivo+".", "media")
 
 	responder(&c.Controller, 201, creado)
 }

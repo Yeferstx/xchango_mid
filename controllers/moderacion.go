@@ -62,6 +62,28 @@ func (c *ModeracionController) CambiarEstadoUsuario() {
 		errorCrud(&c.Controller, err)
 		return
 	}
+
+	// se le avisa a la persona en su campanita
+	// el tipo usa los que ya acepta la tabla: aceptada (palomita) o rechazada (x)
+	tipo := "aceptada"
+	titulo := "Tu cuenta está activa otra vez"
+	mensaje := "Ya puedes usar XchanGo con normalidad."
+	if cambio.Estado == "advertido" {
+		tipo = "rechazada"
+		titulo = "Recibiste una advertencia"
+		mensaje = "Un moderador revisó tu actividad. Si vuelve a pasar, tu cuenta puede ser suspendida."
+	}
+	if cambio.Estado == "suspendido" {
+		tipo = "rechazada"
+		titulo = "Tu cuenta fue suspendida"
+		mensaje = "Tus publicaciones dejaron de verse. Escríbenos desde Contacto en el Centro de ayuda."
+	}
+	err = crearNotificacion(usuario.Id, tipo, titulo, mensaje, "")
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
 	responderVacio(&c.Controller)
 }
 
@@ -236,6 +258,13 @@ func (c *ModeracionController) EliminarPublicacion() {
 	//Primero la publicacion, despues el reporte y al final el registro
 	publicacion.Estado = "eliminada"
 	err = crud.Actualizar("publicaciones", publicacion.Id, publicacion, nil)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	// las propuestas que tenia se cancelan y se le avisa a cada persona
+	err = cancelarTruequesAbiertos(publicacion.Id, "", "La publicación \""+publicacion.Titulo+"\" fue eliminada por moderación.")
 	if err != nil {
 		errorCrud(&c.Controller, err)
 		return

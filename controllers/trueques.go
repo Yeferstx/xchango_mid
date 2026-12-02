@@ -55,6 +55,10 @@ func (c *TruequesController) Solicitar() {
 		return
 	}
 
+	if !usuarioVerificado(&c.Controller, sesion.ID) {
+		return
+	}
+
 	crud := services.NewCrudService()
 
 	var publicacion models.Publicacion
@@ -70,6 +74,17 @@ func (c *TruequesController) Solicitar() {
 	}
 
 	if publicacion.Estado != "activa" {
+		responderError(&c.Controller, 400, "Esta publicación no está disponible.")
+		return
+	}
+
+	var dueno models.Usuario
+	err = crud.Obtener("usuarios", publicacion.UsuarioId, &dueno)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+	if dueno.Estado == "suspendido" {
 		responderError(&c.Controller, 400, "Esta publicación no está disponible.")
 		return
 	}
