@@ -98,7 +98,7 @@ func (c *ReportesController) Crear() {
 		Motivo:        motivo,
 		Fecha:         hoy(),
 		Estado:        "pendiente",
-		Gravedad:      "media",
+		Gravedad:      gravedadPorMotivo(motivo),
 	}
 
 	var creado models.Reporte
@@ -112,4 +112,23 @@ func (c *ReportesController) Crear() {
 	crearAlerta("moderacion", "Nueva publicación reportada", "\""+publicacion.Titulo+"\" fue reportada por: "+motivo+".", "media")
 
 	responder(&c.Controller, 201, creado)
+}
+
+// la gravedad depende del motivo que eligio la persona
+// alta: estafa, articulo prohibido o contenido inapropiado
+// media: publicacion enganosa
+// baja: otro motivo o cualquier otra cosa
+func gravedadPorMotivo(motivo string) string {
+	texto := strings.ToLower(motivo)
+
+	if strings.Contains(texto, "estafa") || strings.Contains(texto, "prohibido") ||
+		strings.Contains(texto, "no permitido") || strings.Contains(texto, "inapropiado") {
+		return "alta"
+	}
+
+	if strings.Contains(texto, "engaños") {
+		return "media"
+	}
+
+	return "baja"
 }
