@@ -2,6 +2,12 @@ package models
 
 import "time"
 
+// lo que manda el usuario suspendido para hablar con un moderador
+type SolicitudApelacion struct {
+	Correo      string `json:"correo"`
+	Explicacion string `json:"explicacion"`
+}
+
 type SolicitudPin struct {
 	Correo string `json:"correo"`
 	// "entrar" o vacio si es registro

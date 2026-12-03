@@ -21,6 +21,8 @@ func init() {
 	beego.Router("/api/v1/auth/verificar", &controllers.AuthController{}, "post:VerificarPin")
 	beego.Router("/api/v1/auth/registro", &controllers.AuthController{}, "post:Registro")
 	beego.Router("/api/v1/auth/perfil", &controllers.AuthController{}, "get:Perfil")
+	// el usuario suspendido le explica a un moderador para que le quiten la suspension
+	beego.Router("/api/v1/auth/apelacion", &controllers.AuthController{}, "post:Apelacion")
 	beego.Router("/api/v1/auth/admin/login", &controllers.AuthController{}, "post:LoginAdmin")
 	beego.Router("/api/v1/usuarios", &controllers.AuthController{}, "get:ListarUsuarios")
 	beego.Router("/api/v1/usuarios/perfil", &controllers.AuthController{}, "put:ActualizarPerfil;delete:EliminarCuenta")

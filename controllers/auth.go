@@ -735,3 +735,81 @@ func (c *AuthController) EliminarCuenta() {
 
 	responderVacio(&c.Controller)
 }
+
+// POST /api/v1/auth/apelacion
+// el usuario suspendido escribe por que le deben quitar la suspension
+// y le llega a los moderadores como alerta en el panel
+func (c *AuthController) Apelacion() {
+	var solicitud models.SolicitudApelacion
+
+	if !leerCuerpo(&c.Controller, &solicitud) {
+		return
+	}
+
+	correo := strings.ToLower(strings.TrimSpace(solicitud.Correo))
+	explicacion := strings.TrimSpace(solicitud.Explicacion)
+
+	if correo == "" {
+		responderError(&c.Controller, 400, "Escribe tu correo.")
+		return
+	}
+
+	if contarLetras(explicacion) < 10 {
+		responderError(&c.Controller, 400, "Cuéntale al moderador un poco más de lo que pasó.")
+		return
+	}
+
+	if contarLetras(explicacion) > 150 {
+		responderError(&c.Controller, 400, "La explicación puede tener máximo 150 caracteres.")
+		return
+	}
+
+	crud := services.NewCrudService()
+
+	var usuarios []models.Usuario
+	err := crud.Listar("usuarios", &usuarios)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	// solo puede escribir alguien que de verdad este suspendido
+	var usuario *models.Usuario
+	for i := range usuarios {
+		if strings.ToLower(usuarios[i].Email) == correo {
+			usuario = &usuarios[i]
+		}
+	}
+
+	if usuario == nil || usuario.Estado != "suspendido" {
+		responderError(&c.Controller, 400, "Esa cuenta no está suspendida.")
+		return
+	}
+
+	// si ya mando una y nadie la ha leido, no se manda otra
+	var alertas []models.Alerta
+	err = crud.Listar("alertas", &alertas)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	for _, a := range alertas {
+		if a.Titulo == tituloApelacion && !a.Leida && strings.Contains(a.Mensaje, "("+correo+")") {
+			responderError(&c.Controller, 409, "Ya enviaste tu explicación. Un moderador la va a revisar.")
+			return
+		}
+	}
+
+	mensaje := usuario.Nombre + " " + usuario.Apellido + " (" + correo + ") dice: " + explicacion
+	letras := []rune(mensaje)
+	if len(letras) > 255 {
+		mensaje = string(letras[:255])
+	}
+
+	crearAlerta("usuario", tituloApelacion, mensaje, "alta")
+
+	responderVacio(&c.Controller)
+}
+
+const tituloApelacion = "Pide que le quiten la suspensión"

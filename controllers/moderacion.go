@@ -80,6 +80,17 @@ func (c *ModeracionController) CambiarEstadoUsuario() {
 		titulo = "Tu cuenta fue suspendida"
 		mensaje = "Tus publicaciones dejaron de verse. Escríbenos desde Contacto en el Centro de ayuda."
 	}
+
+	// si el admin escribio un motivo, el usuario lo ve en la notificacion
+	motivo := strings.TrimSpace(cambio.Motivo)
+	if motivo != "" && cambio.Estado != "activo" {
+		letras := []rune(motivo)
+		if len(letras) > 120 {
+			motivo = string(letras[:120])
+		}
+		mensaje = "Motivo: " + motivo + ". " + mensaje
+	}
+
 	err = crearNotificacion(usuario.Id, tipo, titulo, mensaje, "")
 	if err != nil {
 		errorCrud(&c.Controller, err)
