@@ -116,7 +116,8 @@ func (c *PanelController) CrearAdmin() {
 	}
 
 	nuevo.Password = string(hash)
-	nuevo.Avatar = "https://i.pravatar.cc/80?u=" + nuevo.Email
+	// sin foto, en el panel se muestra la inicial del nombre
+	nuevo.Avatar = ""
 	nuevo.UltimoAcceso = ahora()
 
 	var creado models.AdminUsuario
