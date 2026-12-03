@@ -3,6 +3,7 @@ package controllers
 import (
 	"sort"
 	"strings"
+	"time"
 
 	beego "github.com/beego/beego/v2/server/web"
 
@@ -287,6 +288,8 @@ func (c *TruequesController) Rechazar() {
 }
 
 // PATCH /api/v1/trueques/:id/confirmar
+// el dueño de la publicacion es el que finaliza el trueque (con un solo clic queda completado)
+// el que propuso, cuando ya esta completado, solo dice que todo salio bien
 func (c *TruequesController) Confirmar() {
 	sesion, valido := exigirUsuario(&c.Controller)
 	if !valido {
@@ -300,56 +303,176 @@ func (c *TruequesController) Confirmar() {
 		return
 	}
 
-	if trueque.Estado != "aceptado" {
-		responderError(&c.Controller, 400, "Solo se confirman los trueques aceptados.")
-		return
-	}
-
 	if !usuarioPuedeActuar(&c.Controller, sesion.ID) {
 		return
 	}
 
+	// el que propuso dice que todo salio bien
 	if trueque.SolicitanteId == sesion.ID {
+		if trueque.Estado != "completado" {
+			responderError(&c.Controller, 400, "El dueño de la publicación es quien finaliza el trueque.")
+			return
+		}
 		trueque.ConfirmadoSolicitante = true
-	} else if trueque.PropietarioId == sesion.ID {
-		trueque.ConfirmadoPropietario = true
-	} else {
+
+		err := crud.Actualizar("trueques", trueque.Id, trueque, nil)
+		if err != nil {
+			errorCrud(&c.Controller, err)
+			return
+		}
+		responder(&c.Controller, 200, trueque)
+		return
+	}
+
+	if trueque.PropietarioId != sesion.ID {
 		responderError(&c.Controller, 403, "Este trueque no es tuyo.")
 		return
 	}
 
-	// cuando confirman los dos queda completado
-	if trueque.ConfirmadoSolicitante && trueque.ConfirmadoPropietario {
-		fecha := hoy()
-		trueque.Estado = "completado"
-		trueque.FechaCierre = &fecha
+	// el dueño finaliza
+	if trueque.Estado != "aceptado" {
+		responderError(&c.Controller, 400, "Solo se finalizan los trueques aceptados.")
+		return
+	}
 
-		var publicacion models.Publicacion
-		err := crud.Obtener("publicaciones", trueque.PublicacionId, &publicacion)
-		if err == nil {
-			publicacion.Estado = "finalizada"
-			err = crud.Actualizar("publicaciones", publicacion.Id, publicacion, nil)
-			if err != nil {
-				errorCrud(&c.Controller, err)
-				return
-			}
+	fecha := hoy()
+	trueque.Estado = "completado"
+	trueque.FechaCierre = &fecha
+	trueque.ConfirmadoPropietario = true
 
-			// las demas propuestas por esa publicacion ya no sirven
-			err = cancelarTruequesAbiertos(publicacion.Id, trueque.Id, "La publicación \""+publicacion.Titulo+"\" ya se truequeó con otra persona.")
-			if err != nil {
-				errorCrud(&c.Controller, err)
-				return
-			}
+	titulo := trueque.Busca
+	var publicacion models.Publicacion
+	err := crud.Obtener("publicaciones", trueque.PublicacionId, &publicacion)
+	if err == nil {
+		titulo = publicacion.Titulo
+		publicacion.Estado = "finalizada"
+		err = crud.Actualizar("publicaciones", publicacion.Id, publicacion, nil)
+		if err != nil {
+			errorCrud(&c.Controller, err)
+			return
+		}
+
+		// las demas propuestas por esa publicacion ya no sirven
+		err = cancelarTruequesAbiertos(publicacion.Id, trueque.Id, "La publicación \""+publicacion.Titulo+"\" ya se truequeó con otra persona.")
+		if err != nil {
+			errorCrud(&c.Controller, err)
+			return
 		}
 	}
 
-	err := crud.Actualizar("trueques", trueque.Id, trueque, nil)
+	err = crud.Actualizar("trueques", trueque.Id, trueque, nil)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	// al otro le llega el aviso para que diga si todo salio bien
+	mensaje := "El dueño marcó como finalizado el trueque por \"" + titulo + "\". Entra a Mis trueques y cuéntanos si todo salió bien."
+	err = crearNotificacion(trueque.SolicitanteId, "aceptada", "Tu trueque se finalizó", mensaje, trueque.Id)
 	if err != nil {
 		errorCrud(&c.Controller, err)
 		return
 	}
 
 	responder(&c.Controller, 200, trueque)
+}
+
+// PATCH /api/v1/trueques/:id/problema
+// el que propuso avisa que algo salio mal y le llega a los moderadores.
+// se puede cuando el dueño ya finalizo, o si pasan 7 dias y el dueño no lo finaliza
+func (c *TruequesController) Problema() {
+	sesion, valido := exigirUsuario(&c.Controller)
+	if !valido {
+		return
+	}
+
+	var solicitud models.SolicitudProblema
+
+	if !leerCuerpo(&c.Controller, &solicitud) {
+		return
+	}
+
+	trueque, valido := buscarTrueque(&c.Controller, c.Ctx.Input.Param(":id"))
+	if !valido {
+		return
+	}
+
+	if trueque.SolicitanteId != sesion.ID {
+		responderError(&c.Controller, 403, "Solo quien propuso el trueque puede reportar un problema.")
+		return
+	}
+
+	detalle := strings.TrimSpace(solicitud.Detalle)
+	if contarLetras(detalle) < 10 {
+		responderError(&c.Controller, 400, "Cuéntale al moderador un poco más de lo que pasó.")
+		return
+	}
+	if contarLetras(detalle) > 150 {
+		responderError(&c.Controller, 400, "Puedes escribir máximo 150 caracteres.")
+		return
+	}
+
+	if trueque.ConfirmadoSolicitante {
+		responderError(&c.Controller, 400, "Ya respondiste por este trueque.")
+		return
+	}
+
+	permitido := false
+	if trueque.Estado == "completado" {
+		permitido = true
+	}
+	if trueque.Estado == "aceptado" && pasaronSieteDias(trueque.FechaSolicitud) {
+		permitido = true
+	}
+	if !permitido {
+		responderError(&c.Controller, 400, "Puedes reportar un problema cuando el dueño finalice el trueque o si pasan 7 días sin que lo haga.")
+		return
+	}
+
+	crud := services.NewCrudService()
+
+	// ya respondio, asi no lo vuelve a mandar
+	trueque.ConfirmadoSolicitante = true
+	err := crud.Actualizar("trueques", trueque.Id, trueque, nil)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	nombre := "Un usuario"
+	var usuario models.Usuario
+	err = crud.Obtener("usuarios", sesion.ID, &usuario)
+	if err == nil {
+		nombre = usuario.Nombre + " " + usuario.Apellido
+	}
+
+	titulo := trueque.Busca
+	var publicacion models.Publicacion
+	err = crud.Obtener("publicaciones", trueque.PublicacionId, &publicacion)
+	if err == nil {
+		titulo = publicacion.Titulo
+	}
+
+	// el id va al inicio entre [] para que el panel sepa que trueque cancelar
+	mensaje := "[" + trueque.Id + "] " + nombre + " tuvo un problema con \"" + titulo + "\": " + detalle
+	letras := []rune(mensaje)
+	if len(letras) > 255 {
+		mensaje = string(letras[:255])
+	}
+	crearAlerta("moderacion", TituloProblemaTrueque, mensaje, "alta")
+
+	responder(&c.Controller, 200, trueque)
+}
+
+const TituloProblemaTrueque = "Problema con un trueque"
+
+// true si desde la fecha ya pasaron 7 dias
+func pasaronSieteDias(fecha string) bool {
+	inicio := leerFecha(fecha)
+	if inicio.IsZero() {
+		return false
+	}
+	return time.Since(inicio) >= 7*24*time.Hour
 }
 
 // PATCH /api/v1/trueques/:id/calificar

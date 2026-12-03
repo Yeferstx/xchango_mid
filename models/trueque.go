@@ -35,3 +35,8 @@ type Notificacion struct {
 	Leida  bool    `json:"leida"`
 	Fecha  string  `json:"fecha"`
 }
+
+// lo que escribe el que propuso cuando algo salio mal con el trueque
+type SolicitudProblema struct {
+	Detalle string `json:"detalle"`
+}

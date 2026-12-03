@@ -370,8 +370,6 @@ func (c *PanelController) Metricas() {
 	for _, u := range usuarios {
 		if u.Estado == "suspendido" {
 			metricas.Resumen.UsuariosSuspendidos++
-		} else {
-			metricas.Resumen.UsuariosActivos++
 		}
 	}
 	for _, p := range publicaciones {
@@ -384,14 +382,44 @@ func (c *PanelController) Metricas() {
 			metricas.Resumen.Intercambios++
 		}
 	}
+	// se cuentan publicaciones, no reportes (una publicacion puede tener varios reportes)
+	reportadas := map[string]bool{}
 	for _, r := range reportes {
 		if r.Estado == "pendiente" {
-			metricas.Resumen.PublicacionesReportadas++
+			reportadas[r.PublicacionId] = true
 		}
 	}
+	metricas.Resumen.PublicacionesReportadas = len(reportadas)
 
 	ahoraMismo := time.Now()
 	esteMes := time.Date(ahoraMismo.Year(), ahoraMismo.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+	// usuarios activos: los que no estan suspendidos y este mes se registraron,
+	// publicaron o participaron en un trueque
+	conActividad := map[string]bool{}
+	inicioActividad := esteMes
+	finActividad := esteMes.AddDate(0, 1, 0)
+	for _, u := range usuarios {
+		if enRango(u.FechaRegistro, inicioActividad, finActividad) {
+			conActividad[u.Id] = true
+		}
+	}
+	for _, p := range publicaciones {
+		if enRango(p.FechaCreacion, inicioActividad, finActividad) {
+			conActividad[p.UsuarioId] = true
+		}
+	}
+	for _, t := range trueques {
+		if enRango(t.FechaSolicitud, inicioActividad, finActividad) {
+			conActividad[t.SolicitanteId] = true
+			conActividad[t.PropietarioId] = true
+		}
+	}
+	for _, u := range usuarios {
+		if u.Estado != "suspendido" && conActividad[u.Id] {
+			metricas.Resumen.UsuariosActivos++
+		}
+	}
 
 	// ---------- se compara el mes anterior  ----------
 	mesAnterior := esteMes.AddDate(0, -1, 0)
@@ -544,4 +572,58 @@ func enRango(texto string, desde time.Time, hasta time.Time) bool {
 		return false
 	}
 	return !fecha.Before(desde) && fecha.Before(hasta)
+}
+
+// PATCH /api/v1/admin/trueques/:id/cancelar
+// cuando alguien reporta un problema con un trueque, el moderador lo puede cancelar
+// y la publicacion vuelve a quedar activa
+func (c *PanelController) CancelarTrueque() {
+	_, ok := exigirAdmin(&c.Controller, false)
+	if !ok {
+		return
+	}
+
+	crud := services.NewCrudService()
+
+	trueque, valido := buscarTrueque(&c.Controller, c.Ctx.Input.Param(":id"))
+	if !valido {
+		return
+	}
+
+	if trueque.Estado != "aceptado" && trueque.Estado != "completado" {
+		responderError(&c.Controller, 400, "Ese trueque ya estaba cerrado.")
+		return
+	}
+
+	estabaCompletado := trueque.Estado == "completado"
+
+	fecha := hoy()
+	trueque.Estado = "cancelado"
+	trueque.FechaCierre = &fecha
+
+	err := crud.Actualizar("trueques", trueque.Id, trueque, nil)
+	if err != nil {
+		errorCrud(&c.Controller, err)
+		return
+	}
+
+	// si ya se habia finalizado, la publicacion vuelve a estar disponible
+	if estabaCompletado {
+		var publicacion models.Publicacion
+		err = crud.Obtener("publicaciones", trueque.PublicacionId, &publicacion)
+		if err == nil && publicacion.Estado == "finalizada" {
+			publicacion.Estado = "activa"
+			err = crud.Actualizar("publicaciones", publicacion.Id, publicacion, nil)
+			if err != nil {
+				errorCrud(&c.Controller, err)
+				return
+			}
+		}
+	}
+
+	mensaje := "Revisamos el problema del trueque por \"" + trueque.Busca + "\" y lo cancelamos."
+	crearNotificacion(trueque.SolicitanteId, "rechazada", "Un moderador canceló tu trueque", mensaje, trueque.Id)
+	crearNotificacion(trueque.PropietarioId, "rechazada", "Un moderador canceló tu trueque", mensaje, trueque.Id)
+
+	responderVacio(&c.Controller)
 }
