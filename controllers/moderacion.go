@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"sort"
+	"strconv"
 	"strings"
 
 	beego "github.com/beego/beego/v2/server/web"
@@ -180,7 +182,28 @@ func (c *ModeracionController) Reportes() {
 		errorCrud(&c.Controller, err)
 		return
 	}
+
+	// el reporte mas nuevo sale de primero
+	// la fecha no tiene hora, asi que si es el mismo dia se mira el numero del id (rep12 va antes que rep11)
+	sort.Slice(reportes, func(i, j int) bool {
+		fechaI := leerFecha(reportes[i].Fecha)
+		fechaJ := leerFecha(reportes[j].Fecha)
+		if !fechaI.Equal(fechaJ) {
+			return fechaI.After(fechaJ)
+		}
+		return numeroReporte(reportes[i].Id) > numeroReporte(reportes[j].Id)
+	})
+
 	responder(&c.Controller, 200, reportes)
+}
+
+// saca el numero del id del reporte, por ejemplo "rep12" da 12
+func numeroReporte(id string) int {
+	numero, err := strconv.Atoi(strings.TrimPrefix(id, "rep"))
+	if err != nil {
+		return 0
+	}
+	return numero
 }
 
 // PATCH/api/v1/admin/reportes/:id

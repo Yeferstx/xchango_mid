@@ -3,6 +3,7 @@ package controllers
 import (
 	"math"
 	"net/mail"
+	"sort"
 	"strings"
 	"time"
 
@@ -263,6 +264,11 @@ func (c *PanelController) Alertas() {
 		errorCrud(&c.Controller, err)
 		return
 	}
+
+	// la alerta mas nueva sale de primero
+	sort.Slice(alertas, func(i, j int) bool {
+		return leerFecha(alertas[i].Fecha).After(leerFecha(alertas[j].Fecha))
+	})
 
 	responder(&c.Controller, 200, alertas)
 }

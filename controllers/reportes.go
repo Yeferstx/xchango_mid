@@ -109,7 +109,7 @@ func (c *ReportesController) Crear() {
 	}
 
 	// aviso en el panel de administracion
-	crearAlerta("moderacion", "Nueva publicación reportada", "\""+publicacion.Titulo+"\" fue reportada por: "+motivo+".", "media")
+	crearAlerta("moderacion", "Nueva publicación reportada", "\""+publicacion.Titulo+"\" fue reportada por: "+motivo+".", gravedadPorMotivo(motivo))
 
 	responder(&c.Controller, 201, creado)
 }
