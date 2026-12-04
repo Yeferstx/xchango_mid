@@ -78,7 +78,12 @@ func (c *AuthController) EnviarPin() {
 			requiereRegistro = false
 			nombre = u.Nombre
 			if u.Estado == "suspendido" {
-				responderError(&c.Controller, 403, "Tu cuenta está suspendida.")
+				// se manda tambien el motivo para que lo vea en la pantalla de entrar
+				responder(&c.Controller, 403, map[string]interface{}{
+					"ok":      false,
+					"mensaje": "Tu cuenta está suspendida.",
+					"motivo":  motivoSuspension(u.Id),
+				})
 				return
 			}
 		}
@@ -578,6 +583,7 @@ func (c *AuthController) ListarUsuarios() {
 			NivelActividad:      u.NivelActividad,
 			Calificacion:        u.Calificacion,
 			TotalCalificaciones: u.TotalCalificaciones,
+			PersonasCalificaron: u.PersonasCalificaron,
 			Publicaciones:       u.Publicaciones,
 			Intercambios:        u.Intercambios,
 		})
@@ -813,3 +819,44 @@ func (c *AuthController) Apelacion() {
 }
 
 const tituloApelacion = "Pide que le quiten la suspensión"
+
+// el motivo de la ultima suspension de un usuario (sale del historial del panel)
+func motivoSuspension(usuarioId string) string {
+	var acciones []models.AccionAdmin
+	err := services.NewCrudService().Listar("historial-acciones", &acciones)
+	if err != nil {
+		return ""
+	}
+
+	motivo := ""
+	var masReciente time.Time
+	for _, a := range acciones {
+		if a.UsuarioId == usuarioId && a.Accion == "Suspensión" {
+			fecha := leerFecha(a.Fecha)
+			if motivo == "" || fecha.After(masReciente) {
+				motivo = a.Descripcion
+				masReciente = fecha
+			}
+		}
+	}
+	return motivo
+}
+
+// cuando el admin suspende o reactiva, las explicaciones viejas de ese usuario
+// quedan como leidas (asi puede mandar otra si lo vuelven a suspender)
+func cerrarApelaciones(correo string) {
+	crud := services.NewCrudService()
+
+	var alertas []models.Alerta
+	err := crud.Listar("alertas", &alertas)
+	if err != nil {
+		return
+	}
+
+	for _, a := range alertas {
+		if a.Titulo == tituloApelacion && !a.Leida && strings.Contains(a.Mensaje, "("+strings.ToLower(correo)+")") {
+			a.Leida = true
+			crud.Actualizar("alertas", a.Id, a, nil)
+		}
+	}
+}

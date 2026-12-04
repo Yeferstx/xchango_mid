@@ -18,6 +18,8 @@ type Usuario struct {
 	Verificacion        string  `json:"verificacion"`
 	Calificacion        float64 `json:"calificacion"`
 	TotalCalificaciones int     `json:"totalCalificaciones"`
+	// cuantas personas distintas lo han calificado
+	PersonasCalificaron int     `json:"personasCalificaron"`
 	Publicaciones       int     `json:"publicaciones"`
 	Intercambios        int     `json:"intercambios"`
 	Reportes            int     `json:"reportes"`
@@ -51,6 +53,8 @@ type UsuarioPublico struct {
 	NivelActividad      string  `json:"nivelActividad"`
 	Calificacion        float64 `json:"calificacion"`
 	TotalCalificaciones int     `json:"totalCalificaciones"`
+	// cuantas personas distintas lo han calificado
+	PersonasCalificaron int     `json:"personasCalificaron"`
 	Publicaciones       int     `json:"publicaciones"`
 	Intercambios        int     `json:"intercambios"`
 }

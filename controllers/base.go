@@ -189,6 +189,8 @@ func cargarUsuarios() ([]models.Usuario, error) {
 		totalReportes := 0
 		suma := 0
 		notas := 0
+		// ids de las personas que lo calificaron (sin repetir)
+		calificadores := map[string]bool{}
 
 		for _, p := range publicaciones {
 			if p.UsuarioId == id && p.Estado != "eliminada" {
@@ -211,10 +213,12 @@ func cargarUsuarios() ([]models.Usuario, error) {
 			if t.PropietarioId == id && t.CalificacionSolicitante != nil {
 				suma += *t.CalificacionSolicitante
 				notas++
+				calificadores[t.SolicitanteId] = true
 			}
 			if t.SolicitanteId == id && t.CalificacionPropietario != nil {
 				suma += *t.CalificacionPropietario
 				notas++
+				calificadores[t.PropietarioId] = true
 			}
 		}
 
@@ -222,6 +226,7 @@ func cargarUsuarios() ([]models.Usuario, error) {
 		usuarios[i].Intercambios = totalIntercambios
 		usuarios[i].Reportes = totalReportes
 		usuarios[i].TotalCalificaciones = notas
+		usuarios[i].PersonasCalificaron = len(calificadores)
 		usuarios[i].Calificacion = 0
 		if notas > 0 {
 			usuarios[i].Calificacion = math.Round(float64(suma)/float64(notas)*10) / 10

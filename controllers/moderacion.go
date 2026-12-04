@@ -65,6 +65,11 @@ func (c *ModeracionController) CambiarEstadoUsuario() {
 		return
 	}
 
+	// la explicacion que habia mandado ya se atendio
+	if cambio.Estado == "activo" || cambio.Estado == "suspendido" {
+		cerrarApelaciones(usuario.Email)
+	}
+
 	// se le avisa a la persona en su campanita
 	// el tipo usa los que ya acepta la tabla: aceptada (palomita) o rechazada (x)
 	tipo := "aceptada"

@@ -105,9 +105,15 @@ func (c *TruequesController) Solicitar() {
 		}
 	}
 
+	// tiene que decir que ofrece a cambio
 	ofrece := strings.TrimSpace(solicitud.Ofrece)
-	if ofrece == "" {
-		ofrece = "Propuesta por acordar"
+	if contarLetras(ofrece) < 3 {
+		responderError(&c.Controller, 400, "Escribe qué ofreces a cambio.")
+		return
+	}
+	if contarLetras(ofrece) > 200 {
+		responderError(&c.Controller, 400, "Lo que ofreces puede tener máximo 200 caracteres.")
+		return
 	}
 
 	nuevo := models.Trueque{
@@ -217,11 +223,19 @@ func (c *TruequesController) Aceptar() {
 		return
 	}
 
+	// igual que las otras: dice quien acepto y por que publicacion
+	nombreDueno := "El dueño"
+	var dueno models.Usuario
+	err = crud.Obtener("usuarios", trueque.PropietarioId, &dueno)
+	if err == nil {
+		nombreDueno = dueno.Nombre + " " + dueno.Apellido
+	}
+
 	err = crearNotificacion(
 		trueque.SolicitanteId,
 		"aceptada",
 		"Tu solicitud fue aceptada",
-		"Aceptaron tu propuesta. Continúa la negociación por WhatsApp.",
+		nombreDueno+" aceptó tu propuesta por \""+publicacion.Titulo+"\". Continúa la negociación por WhatsApp.",
 		trueque.Id,
 	)
 	if err != nil {
